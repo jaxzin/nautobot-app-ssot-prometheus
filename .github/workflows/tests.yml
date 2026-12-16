@@ -1,0 +1,76 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nautobot_test
+          POSTGRES_DB: prometheus_native_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 55271:5432
+        options: >-
+          --health-cmd "pg_isready -U nautobot_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 55282:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@6b9c6063abd6010835644d4c2e1bef4cf5cd0fca # v6.0.1
+        with:
+          version: '0.7.3'
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked --python 3.12
+      - name: Check style and collection behavior
+        run: |
+          uv run --locked --offline ruff check nautobot_ssot_prometheus tests integration_tests
+          uv run --locked --offline ruff format --check nautobot_ssot_prometheus tests integration_tests
+          uv run --locked --offline pytest -q
+      - name: Exercise native Nautobot and SSoT
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          NAUTOBOT_ROOT: ${{ runner.temp }}/nautobot-native-test
+          NAUTOBOT_TEST_POSTGRES_PORT: '55271'
+          NAUTOBOT_TEST_REDIS_PORT: '55282'
+        run: >-
+          uv run --locked --offline nautobot-server
+          --config integration_tests/nautobot_config.py
+          test integration_tests --noinput --verbosity 1
+      - name: Build and smoke-test installable package
+        run: |
+          uv build
+          tar -tzf dist/*.tar.gz | grep -q '/LICENSE$'
+          tar -tzf dist/*.tar.gz | grep -q '/CONTRIBUTING.md$'
+          tar -tzf dist/*.tar.gz | grep -q '/uv.lock$'
+          tar -tzf dist/*.tar.gz | grep -q '/integration_tests/compose.yaml$'
+          tar -tzf dist/*.tar.gz | grep -q '/integration_tests/test_job.py$'
+          tar -tzf dist/*.tar.gz | grep -q '/tests/test_transport.py$'
+          unzip -Z1 dist/*.whl | grep -q '/licenses/LICENSE$'
+          unzip -p dist/*.whl '*/METADATA' | grep -Fxq 'License-Expression: Apache-2.0'
+          uv pip install --python .venv/bin/python --no-deps dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -c 'import nautobot_ssot_prometheus; assert "site-packages" in nautobot_ssot_prometheus.__file__; assert nautobot_ssot_prometheus.config.name == "nautobot_ssot_prometheus"'

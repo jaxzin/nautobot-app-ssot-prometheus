@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nautobot-ssot-prometheus"
+version = "0.1.0"
+description = "Native node_exporter inventory synchronization through Prometheus for Nautobot SSoT"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+  "requests>=2.32,<3",
+  "nautobot==3.2.4",
+  "nautobot-ssot==4.6.1",
+  "diffsync>=2.0,<3",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
+
+[tool.setuptools.packages.find]
+include = ["nautobot_ssot_prometheus*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.uv]
+package = false
